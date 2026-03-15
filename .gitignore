@@ -1,0 +1,17 @@
+# Output
+banking_profiles.csv
+
+# Existing contacts (may contain sensitive data)
+existing_contacts.csv
+
+# Screenshots (large files, add manually)
+screenshots/*.png
+screenshots/*.jpg
+screenshots/*.jpeg
+screenshots/*.webp
+screenshots/*.gif
+
+# Python
+__pycache__/
+*.pyc
+.env
