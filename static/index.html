@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Financial Spreading + Comps Agent</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .confidence-medium { background-color: #fef9c3; }
+    .confidence-low    { background-color: #fee2e2; }
+    [contenteditable]:focus { outline: 2px solid #6366f1; border-radius: 2px; }
+    .tab-active  { border-bottom: 2px solid #6366f1; color: #6366f1; font-weight: 600; }
+    .tab-inactive{ border-bottom: 2px solid transparent; color: #6b7280; }
+    #drop-zone.drag-over { border-color: #6366f1; background-color: #eef2ff; }
+    .spinner { animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body class="bg-gray-50 min-h-screen font-sans text-gray-800">
+
+<!-- ── Header ──────────────────────────────────────────────────────────────── -->
+<header class="bg-white border-b border-gray-200 px-6 py-4 flex items-center gap-3">
+  <svg class="w-7 h-7 text-indigo-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+    <path stroke-linecap="round" stroke-linejoin="round"
+      d="M9 17v-2m3 2v-4m3 4v-6M3 21h18M3 10l9-7 9 7M4 10v11M20 10v11"/>
+  </svg>
+  <span class="text-lg font-semibold text-gray-900">Financial Spreading + Comps</span>
+  <span class="ml-auto text-xs text-gray-400">Powered by Claude claude-sonnet-4-6 + SEC EDGAR</span>
+</header>
+
+<main class="max-w-6xl mx-auto px-4 py-8">
+
+  <!-- ── Upload view ──────────────────────────────────────────────────────── -->
+  <div id="upload-view">
+    <div class="text-center mb-8">
+      <h1 class="text-2xl font-bold text-gray-900">Upload a 10-K PDF</h1>
+      <p class="mt-2 text-gray-500">Get structured financials + a comparable companies table in under 60 seconds.</p>
+    </div>
+
+    <!-- Drop zone -->
+    <div id="drop-zone"
+         class="border-2 border-dashed border-gray-300 rounded-xl p-12 text-center cursor-pointer transition-colors hover:border-indigo-400 hover:bg-indigo-50"
+         onclick="document.getElementById('file-input').click()">
+      <svg class="mx-auto w-12 h-12 text-gray-400 mb-3" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round"
+          d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/>
+      </svg>
+      <p class="text-gray-600 font-medium">Drop a PDF here, or <span class="text-indigo-600">browse</span></p>
+      <p class="text-xs text-gray-400 mt-1">10-K, 10-K/A, or annual report · Max 50 MB</p>
+      <input id="file-input" type="file" accept=".pdf" class="hidden" onchange="onFileSelected(event)" />
+    </div>
+
+    <!-- Options -->
+    <div class="mt-6 bg-white border border-gray-200 rounded-xl p-5 flex flex-wrap gap-6 items-end">
+      <div>
+        <label class="block text-sm font-medium text-gray-700 mb-1">Include comps table?</label>
+        <div class="flex gap-4">
+          <label class="flex items-center gap-1.5 text-sm cursor-pointer">
+            <input type="radio" name="include_comps" value="true" checked class="accent-indigo-600" /> Yes
+          </label>
+          <label class="flex items-center gap-1.5 text-sm cursor-pointer">
+            <input type="radio" name="include_comps" value="false" class="accent-indigo-600" /> No (faster)
+          </label>
+        </div>
+      </div>
+      <div>
+        <label for="max-comps" class="block text-sm font-medium text-gray-700 mb-1">Max comps</label>
+        <input id="max-comps" type="number" value="8" min="3" max="20"
+               class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm w-20 focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+      </div>
+      <button id="submit-btn" onclick="submitForm()"
+              class="ml-auto bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-6 py-2 rounded-lg text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled>
+        Analyze Document
+      </button>
+    </div>
+
+    <!-- Error banner -->
+    <div id="error-banner" class="hidden mt-4 bg-red-50 border border-red-300 rounded-xl p-4 text-red-700 text-sm"></div>
+  </div>
+
+  <!-- ── Processing view ──────────────────────────────────────────────────── -->
+  <div id="processing-view" class="hidden text-center py-16">
+    <svg class="spinner mx-auto w-12 h-12 text-indigo-500 mb-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-opacity="0.25" stroke-width="4"/>
+      <path d="M12 2a10 10 0 0110 10" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+    </svg>
+    <h2 class="text-lg font-semibold text-gray-800" id="progress-label">Preparing…</h2>
+    <div class="mt-4 mx-auto w-72 bg-gray-200 rounded-full h-2">
+      <div id="progress-bar" class="bg-indigo-500 h-2 rounded-full transition-all duration-700" style="width:0%"></div>
+    </div>
+    <p class="mt-2 text-xs text-gray-400" id="progress-sub">This usually takes 30–55 seconds</p>
+  </div>
+
+  <!-- ── Results view ─────────────────────────────────────────────────────── -->
+  <div id="results-view" class="hidden">
+
+    <!-- Toolbar -->
+    <div class="flex items-center gap-3 mb-5">
+      <div>
+        <h2 id="result-company" class="text-xl font-bold text-gray-900"></h2>
+        <p id="result-meta" class="text-xs text-gray-500"></p>
+      </div>
+      <div class="ml-auto flex gap-2">
+        <button onclick="downloadCSV()"
+                class="flex items-center gap-1.5 border border-gray-300 hover:border-indigo-400 text-sm px-4 py-2 rounded-lg transition-colors">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+          </svg>
+          Download CSV
+        </button>
+        <button onclick="resetToUpload()"
+                class="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm px-4 py-2 rounded-lg transition-colors">
+          New Document
+        </button>
+      </div>
+    </div>
+
+    <!-- Confidence legend -->
+    <div class="flex gap-4 mb-4 text-xs text-gray-500">
+      <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded bg-white border border-gray-300"></span> High confidence</span>
+      <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded confidence-medium border border-yellow-200"></span> Estimated/derived</span>
+      <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded confidence-low border border-red-200"></span> Low confidence — verify</span>
+    </div>
+
+    <!-- Tabs -->
+    <div class="flex border-b border-gray-200 mb-5 gap-6 text-sm">
+      <button class="tab-btn tab-active pb-2" data-tab="spread" onclick="switchTab('spread', this)">Spread Financials</button>
+      <button class="tab-btn tab-inactive pb-2" data-tab="comps" onclick="switchTab('comps', this)">Comps Table</button>
+      <button class="tab-btn tab-inactive pb-2" data-tab="json" onclick="switchTab('json', this)">Raw JSON</button>
+    </div>
+
+    <!-- Tab: Spread Financials -->
+    <div id="tab-spread" class="overflow-x-auto">
+      <table class="min-w-full bg-white border border-gray-200 rounded-xl text-sm" id="spread-table">
+        <thead class="bg-gray-50 text-xs text-gray-500 uppercase tracking-wide">
+          <tr id="spread-header-row"></tr>
+        </thead>
+        <tbody id="spread-body"></tbody>
+      </table>
+      <div id="spread-warnings" class="mt-3 text-xs text-amber-700 bg-amber-50 rounded-lg p-3 hidden"></div>
+    </div>
+
+    <!-- Tab: Comps Table -->
+    <div id="tab-comps" class="hidden overflow-x-auto">
+      <div id="comps-empty" class="hidden text-center py-10 text-gray-500">
+        <p>No comparable companies found.</p>
+        <p class="text-xs mt-1" id="comps-empty-reason"></p>
+      </div>
+      <table class="min-w-full bg-white border border-gray-200 rounded-xl text-sm hidden" id="comps-table">
+        <thead class="bg-gray-50 text-xs text-gray-500 uppercase tracking-wide">
+          <tr id="comps-header-row"></tr>
+        </thead>
+        <tbody id="comps-body"></tbody>
+        <tfoot id="comps-footer" class="bg-gray-50 text-xs font-semibold text-gray-600"></tfoot>
+      </table>
+      <p class="mt-2 text-xs text-gray-400">Cells are editable — click to modify. Multiples recalculate on change.</p>
+    </div>
+
+    <!-- Tab: Raw JSON -->
+    <div id="tab-json" class="hidden">
+      <pre id="raw-json"
+           class="bg-gray-900 text-green-300 text-xs rounded-xl p-5 overflow-x-auto max-h-[600px] overflow-y-auto leading-relaxed"></pre>
+    </div>
+
+    <!-- Warnings footer -->
+    <div id="global-warnings" class="mt-4 hidden text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3"></div>
+  </div>
+
+</main>
+
+<script>
+// ── State ──────────────────────────────────────────────────────────────────────
+let selectedFile = null;
+let resultData   = null;
+let sessionId    = null;
+let progressTimer = null;
+
+// ── File selection ─────────────────────────────────────────────────────────────
+function onFileSelected(e) {
+  const f = e.target.files[0];
+  if (!f) return;
+  selectedFile = f;
+  document.getElementById('submit-btn').disabled = false;
+  document.getElementById('drop-zone').querySelector('p').textContent = `Selected: ${f.name}`;
+}
+
+// Drag-and-drop
+const dz = document.getElementById('drop-zone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag-over'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('drag-over'));
+dz.addEventListener('drop', e => {
+  e.preventDefault(); dz.classList.remove('drag-over');
+  const f = e.dataTransfer.files[0];
+  if (f && f.name.endsWith('.pdf')) {
+    selectedFile = f;
+    document.getElementById('submit-btn').disabled = false;
+    dz.querySelector('p').textContent = `Selected: ${f.name}`;
+  }
+});
+
+// ── Submit ─────────────────────────────────────────────────────────────────────
+async function submitForm() {
+  if (!selectedFile) return;
+  hideError();
+  showProcessing();
+
+  const includeComps = document.querySelector('input[name="include_comps"]:checked').value;
+  const maxComps = document.getElementById('max-comps').value;
+
+  const fd = new FormData();
+  fd.append('file', selectedFile);
+  fd.append('include_comps', includeComps);
+  fd.append('max_comps', maxComps);
+
+  try {
+    const res = await fetch('/api/spread', { method: 'POST', body: fd });
+    clearProgress();
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: res.statusText }));
+      showError(err.detail || 'Unknown error from server.');
+      showUpload();
+      return;
+    }
+    resultData = await res.json();
+    sessionId  = resultData._meta?.session_id;
+    renderResults(resultData);
+    showResults();
+  } catch (err) {
+    clearProgress();
+    showError(`Network error: ${err.message}`);
+    showUpload();
+  }
+}
+
+// ── Progress simulation ────────────────────────────────────────────────────────
+const PROGRESS_STEPS = [
+  [3000,  10, 'Extracting PDF text…'],
+  [8000,  25, 'Identifying financial statements…'],
+  [15000, 45, 'Spreading financials with Claude AI…'],
+  [25000, 65, 'Pulling comparable companies from SEC EDGAR…'],
+  [38000, 80, 'Fetching market data…'],
+  [50000, 92, 'Assembling results…'],
+];
+
+function showProcessing() {
+  document.getElementById('upload-view').classList.add('hidden');
+  document.getElementById('results-view').classList.add('hidden');
+  document.getElementById('processing-view').classList.remove('hidden');
+  setProgress(0, 'Preparing…');
+
+  PROGRESS_STEPS.forEach(([delay, pct, label]) => {
+    const t = setTimeout(() => setProgress(pct, label), delay);
+    if (!window._progressTimers) window._progressTimers = [];
+    window._progressTimers.push(t);
+  });
+}
+
+function setProgress(pct, label) {
+  document.getElementById('progress-bar').style.width = pct + '%';
+  document.getElementById('progress-label').textContent = label;
+}
+
+function clearProgress() {
+  (window._progressTimers || []).forEach(clearTimeout);
+  window._progressTimers = [];
+}
+
+// ── View switching ─────────────────────────────────────────────────────────────
+function showUpload() {
+  document.getElementById('processing-view').classList.add('hidden');
+  document.getElementById('results-view').classList.add('hidden');
+  document.getElementById('upload-view').classList.remove('hidden');
+}
+
+function showResults() {
+  document.getElementById('processing-view').classList.add('hidden');
+  document.getElementById('upload-view').classList.add('hidden');
+  document.getElementById('results-view').classList.remove('hidden');
+}
+
+function resetToUpload() {
+  selectedFile = null; resultData = null; sessionId = null;
+  document.getElementById('file-input').value = '';
+  document.getElementById('submit-btn').disabled = true;
+  document.getElementById('drop-zone').querySelector('p').textContent =
+    'Drop a PDF here, or <span class="text-indigo-600">browse</span>';
+  hideError();
+  showUpload();
+}
+
+function showError(msg) {
+  const el = document.getElementById('error-banner');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+}
+function hideError() { document.getElementById('error-banner').classList.add('hidden'); }
+
+// ── Tab switching ──────────────────────────────────────────────────────────────
+function switchTab(name, btn) {
+  ['spread','comps','json'].forEach(t => {
+    document.getElementById('tab-' + t).classList.add('hidden');
+  });
+  document.querySelectorAll('.tab-btn').forEach(b => {
+    b.classList.remove('tab-active'); b.classList.add('tab-inactive');
+  });
+  document.getElementById('tab-' + name).classList.remove('hidden');
+  btn.classList.add('tab-active'); btn.classList.remove('tab-inactive');
+}
+
+// ── CSV Download ───────────────────────────────────────────────────────────────
+async function downloadCSV() {
+  if (!sessionId) { alert('No session — please upload a document first.'); return; }
+  window.location.href = `/api/export/csv?session_id=${sessionId}`;
+}
+
+// ── Render results ─────────────────────────────────────────────────────────────
+function renderResults(data) {
+  const subject = data.subject;
+  const meta    = data._meta || {};
+
+  // Header
+  document.getElementById('result-company').textContent =
+    subject.company_name + (subject.ticker ? ` (${subject.ticker})` : '');
+  document.getElementById('result-meta').textContent =
+    `${subject.filing_type || '10-K'} · SIC ${data.sic_code_used || subject.sic_code || 'N/A'} · ` +
+    `${meta.comps_count || 0} comps · processed in ${meta.processing_time_seconds || '?'}s`;
+
+  renderSpread(subject);
+  renderComps(data);
+  renderJSON(data);
+  renderWarnings(data.warnings);
+}
+
+// ── Spread table ───────────────────────────────────────────────────────────────
+const SPREAD_ROWS = [
+  ['period_label',             'Period'],
+  ['fiscal_year_end',          'Fiscal Year End'],
+  null, // separator
+  ['revenue',                  'Revenue ($M)'],
+  ['cost_of_revenue',          'Cost of Revenue ($M)'],
+  ['gross_profit',             'Gross Profit ($M)'],
+  ['gross_margin_pct',         'Gross Margin (%)'],
+  null,
+  ['ebitda',                   'EBITDA ($M)'],
+  ['ebitda_margin_pct',        'EBITDA Margin (%)'],
+  ['ebit',                     'EBIT ($M)'],
+  ['interest_expense',         'Interest Expense ($M)'],
+  ['net_income',               'Net Income ($M)'],
+  ['net_margin_pct',           'Net Margin (%)'],
+  ['diluted_eps',              'Diluted EPS'],
+  null,
+  ['cash_and_equivalents',     'Cash ($M)'],
+  ['total_assets',             'Total Assets ($M)'],
+  ['total_debt',               'Total Debt ($M)'],
+  ['total_equity',             'Total Equity ($M)'],
+  null,
+  ['operating_cash_flow',      'Operating Cash Flow ($M)'],
+  ['capex',                    'Capex ($M)'],
+  ['free_cash_flow',           'Free Cash Flow ($M)'],
+];
+
+function renderSpread(subject) {
+  const periods = subject.periods || [];
+  const header  = document.getElementById('spread-header-row');
+  const body    = document.getElementById('spread-body');
+  header.innerHTML = '';
+  body.innerHTML   = '';
+
+  // Header row
+  const thMetric = document.createElement('th');
+  thMetric.className = 'px-4 py-3 text-left';
+  thMetric.textContent = 'Metric';
+  header.appendChild(thMetric);
+  periods.forEach(p => {
+    const th = document.createElement('th');
+    th.className = 'px-4 py-3 text-right';
+    th.textContent = p.period_label;
+    header.appendChild(th);
+  });
+
+  // Data rows
+  SPREAD_ROWS.forEach(row => {
+    const tr = document.createElement('tr');
+    if (row === null) {
+      // Separator row
+      tr.innerHTML = `<td colspan="${periods.length + 1}" class="py-1 bg-gray-50"></td>`;
+      body.appendChild(tr);
+      return;
+    }
+    const [field, label] = row;
+
+    // Determine worst confidence across all periods for this field
+    const confidences = periods.map(p => p.source_confidence || 'high');
+    const worstConf = confidences.includes('low') ? 'low'
+                    : confidences.includes('medium') ? 'medium'
+                    : 'high';
+
+    const confClass = worstConf === 'low' ? 'confidence-low'
+                    : worstConf === 'medium' ? 'confidence-medium'
+                    : '';
+
+    tr.className = 'border-t border-gray-100 hover:bg-gray-50 ' + confClass;
+
+    const tdLabel = document.createElement('td');
+    tdLabel.className = 'px-4 py-2 text-gray-600 whitespace-nowrap';
+    tdLabel.textContent = label;
+    tr.appendChild(tdLabel);
+
+    periods.forEach(p => {
+      const td = document.createElement('td');
+      td.className = 'px-4 py-2 text-right tabular-nums';
+      const val = p[field];
+      td.textContent = fmtNum(val, field);
+      tr.appendChild(td);
+    });
+
+    body.appendChild(tr);
+  });
+
+  // Warnings
+  const warnEl = document.getElementById('spread-warnings');
+  if (subject.extraction_warnings && subject.extraction_warnings.length > 0) {
+    warnEl.innerHTML = '<strong>Extraction notes:</strong> ' +
+      subject.extraction_warnings.map(w => `<li>${w}</li>`).join('');
+    warnEl.classList.remove('hidden');
+  }
+}
+
+// ── Comps table ────────────────────────────────────────────────────────────────
+const COMPS_COLS = [
+  { key: 'company_name',   label: 'Company',          editable: false, fmt: 'str' },
+  { key: 'ticker',         label: 'Ticker',            editable: false, fmt: 'str' },
+  { key: 'fiscal_year_end',label: 'FY End',            editable: false, fmt: 'str' },
+  { key: 'enterprise_value',label: 'EV ($M)',          editable: true,  fmt: 'num' },
+  { key: 'market_cap',     label: 'Mkt Cap ($M)',      editable: true,  fmt: 'num' },
+  { key: 'revenue_ltm',    label: 'Revenue LTM ($M)',  editable: true,  fmt: 'num' },
+  { key: 'ebitda_ltm',     label: 'EBITDA LTM ($M)',   editable: true,  fmt: 'num' },
+  { key: 'ebit_ltm',       label: 'EBIT LTM ($M)',     editable: true,  fmt: 'num' },
+  { key: 'net_income_ltm', label: 'Net Inc. LTM ($M)', editable: true,  fmt: 'num' },
+  { key: 'ev_revenue',     label: 'EV/Rev',            editable: false, fmt: 'mult' },
+  { key: 'ev_ebitda',      label: 'EV/EBITDA',         editable: false, fmt: 'mult' },
+  { key: 'ev_ebit',        label: 'EV/EBIT',           editable: false, fmt: 'mult' },
+  { key: 'price_earnings', label: 'P/E',               editable: false, fmt: 'mult' },
+];
+
+function renderComps(data) {
+  const comps    = data.comparables || [];
+  const tableEl  = document.getElementById('comps-table');
+  const emptyEl  = document.getElementById('comps-empty');
+  const headerEl = document.getElementById('comps-header-row');
+  const bodyEl   = document.getElementById('comps-body');
+  const footEl   = document.getElementById('comps-footer');
+
+  headerEl.innerHTML = '';
+  bodyEl.innerHTML   = '';
+  footEl.innerHTML   = '';
+
+  if (comps.length === 0) {
+    tableEl.classList.add('hidden');
+    emptyEl.classList.remove('hidden');
+    const reasons = (data.warnings || []).join(' ');
+    document.getElementById('comps-empty-reason').textContent = reasons;
+    return;
+  }
+
+  tableEl.classList.remove('hidden');
+  emptyEl.classList.add('hidden');
+
+  // Header
+  COMPS_COLS.forEach(col => {
+    const th = document.createElement('th');
+    th.className = 'px-3 py-3 text-right first:text-left whitespace-nowrap';
+    th.textContent = col.label;
+    headerEl.appendChild(th);
+  });
+
+  // Rows
+  comps.forEach((comp, rowIdx) => {
+    const tr = document.createElement('tr');
+    tr.className = 'border-t border-gray-100 hover:bg-gray-50';
+    tr.dataset.idx = rowIdx;
+    COMPS_COLS.forEach(col => {
+      const td = document.createElement('td');
+      td.className = 'px-3 py-2 text-right first:text-left whitespace-nowrap';
+      td.textContent = col.fmt === 'str' ? (comp[col.key] || '—') : fmtNum(comp[col.key], col.key);
+      if (col.editable) {
+        td.contentEditable = 'true';
+        td.dataset.field = col.key;
+        td.addEventListener('blur', e => onCellEdit(e, comp, rowIdx));
+      }
+      tr.appendChild(td);
+    });
+    bodyEl.appendChild(tr);
+  });
+
+  // Footer: median row
+  const medEvRev    = median(comps.map(c => c.ev_revenue).filter(v => v != null));
+  const medEvEbitda = median(comps.map(c => c.ev_ebitda).filter(v => v != null));
+  const medEvEbit   = median(comps.map(c => c.ev_ebit).filter(v => v != null));
+  const medPE       = median(comps.map(c => c.price_earnings).filter(v => v != null));
+
+  const medians = {
+    ev_revenue: medEvRev, ev_ebitda: medEvEbitda,
+    ev_ebit: medEvEbit, price_earnings: medPE
+  };
+
+  const trFoot = document.createElement('tr');
+  trFoot.className = 'border-t-2 border-gray-300';
+  COMPS_COLS.forEach(col => {
+    const td = document.createElement('td');
+    td.className = 'px-3 py-2 text-right first:text-left font-semibold';
+    if (col.key === 'company_name') td.textContent = 'Median';
+    else if (medians[col.key] != null) td.textContent = fmtNum(medians[col.key], col.key);
+    else td.textContent = '';
+    trFoot.appendChild(td);
+  });
+  footEl.appendChild(trFoot);
+}
+
+function onCellEdit(e, comp, rowIdx) {
+  const field = e.target.dataset.field;
+  const raw   = parseFloat(e.target.textContent.replace(/,/g, ''));
+  if (!isNaN(raw)) {
+    comp[field] = raw;
+    // Recalculate multiples
+    if (comp.enterprise_value && comp.revenue_ltm)
+      comp.ev_revenue = round2(comp.enterprise_value / comp.revenue_ltm);
+    if (comp.enterprise_value && comp.ebitda_ltm && comp.ebitda_ltm > 0)
+      comp.ev_ebitda = round2(comp.enterprise_value / comp.ebitda_ltm);
+    if (comp.enterprise_value && comp.ebit_ltm && comp.ebit_ltm > 0)
+      comp.ev_ebit = round2(comp.enterprise_value / comp.ebit_ltm);
+    if (comp.market_cap && comp.net_income_ltm && comp.net_income_ltm > 0)
+      comp.price_earnings = round2(comp.market_cap / comp.net_income_ltm);
+
+    // Re-render multiples columns in this row
+    const tr = e.target.closest('tr');
+    if (!tr) return;
+    const cells = tr.querySelectorAll('td');
+    COMPS_COLS.forEach((col, i) => {
+      if (['ev_revenue','ev_ebitda','ev_ebit','price_earnings'].includes(col.key)) {
+        cells[i].textContent = fmtNum(comp[col.key], col.key);
+      }
+    });
+  }
+}
+
+// ── Raw JSON ───────────────────────────────────────────────────────────────────
+function renderJSON(data) {
+  const cleaned = Object.fromEntries(
+    Object.entries(data).filter(([k]) => k !== '_meta')
+  );
+  document.getElementById('raw-json').textContent = JSON.stringify(cleaned, null, 2);
+}
+
+// ── Global warnings ────────────────────────────────────────────────────────────
+function renderWarnings(warnings) {
+  const el = document.getElementById('global-warnings');
+  if (!warnings || warnings.length === 0) { el.classList.add('hidden'); return; }
+  el.innerHTML = warnings.map(w => `<p>⚠ ${w}</p>`).join('');
+  el.classList.remove('hidden');
+}
+
+// ── Formatting helpers ─────────────────────────────────────────────────────────
+function fmtNum(val, field) {
+  if (val == null || val === '') return '—';
+  const n = typeof val === 'number' ? val : parseFloat(val);
+  if (isNaN(n)) return val;
+
+  // Percentage fields
+  if (field && (field.endsWith('_pct') || field.endsWith('_margin_pct')))
+    return n.toFixed(1) + '%';
+
+  // Multiple fields (EV/, P/E)
+  if (field && (field.startsWith('ev_') || field === 'price_earnings'))
+    return n.toFixed(1) + 'x';
+
+  // EPS
+  if (field === 'diluted_eps') return '$' + n.toFixed(2);
+
+  // Dollar millions with 1 decimal
+  return n >= 0
+    ? n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+    : '(' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ')';
+}
+
+function median(arr) {
+  if (!arr.length) return null;
+  const s = [...arr].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? round2(s[m]) : round2((s[m - 1] + s[m]) / 2);
+}
+
+function round2(n) { return Math.round(n * 100) / 100; }
+</script>
+
+</body>
+</html>
